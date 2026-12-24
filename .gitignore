@@ -1,0 +1,13 @@
+# Question Bank content belongs to College Board: never commit it
+imports/
+qimg/
+*.pdf
+sat-questions-*.json
+questionbank-export*.json
+
+# Personal progress backups
+sat-progress-backup-*.json
+
+# Python
+__pycache__/
+*.pyc
