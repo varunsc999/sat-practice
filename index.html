@@ -73,6 +73,13 @@ button.on{background:var(--warnbg);border-color:#f5c27a;color:var(--warn)}
 .runq{background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:340px;display:grid;grid-template-columns:1fr}
 .runq.split{grid-template-columns:1fr 1fr}
 .runq>div{padding:20px}.runq.split .left{border-right:1px solid var(--line)}
+/* PDF questions: the question text across the top, then the figure (left) and the answers (right) */
+.runq.qstack{display:block}.runq.qstack>div{padding:0}
+.runq.qstack>.qtop{padding:20px 20px 6px}.qtop .qtext{margin:0 0 10px}
+.qbelow{display:grid;grid-template-columns:1fr;border-top:1px solid var(--line)}.qbelow.withfig{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.runq .qbelow>div{padding:16px 20px;min-width:0}.qbelow.withfig .qfigbox{border-right:1px solid var(--line);display:flex;justify-content:center;align-items:flex-start}
+.qfigbox .qfig{margin:0}
+.rv .qbelow{border-top:0}.rv .qbelow>div{padding:4px 0 0;min-width:0}.rv .qbelow.withfig{gap:20px}.rv .qbelow.withfig .qfigbox{border-right:0}
 .qnum{font-size:13px;color:var(--mute);font-weight:600;margin-bottom:10px;border-bottom:1px solid var(--line);padding-bottom:8px}
 .choice{display:flex;gap:6px;margin-bottom:8px}
 .choice .pick{flex:1;display:flex;gap:10px;align-items:flex-start;text-align:left;padding:10px 12px;border-width:1.5px}
@@ -128,7 +135,7 @@ table.topics tr.dom td{background:#f7f8fb;border-top:1px solid var(--line)}table
 .tcard .row button{padding:5px 11px;font-size:13px}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(80px);background:#1c2230;color:#fff;padding:10px 16px;border-radius:8px;transition:.25s;z-index:20;max-width:90vw}
 #toast.show{transform:translateX(-50%) translateY(0)}
-@media (max-width:760px){.grid4,.grid2{grid-template-columns:1fr}.span2{grid-column:auto}.runq.split{grid-template-columns:1fr}.runq.split .left{border-right:0;border-bottom:1px solid var(--line)}header{flex-wrap:wrap}}
+@media (max-width:760px){.qbelow.withfig{grid-template-columns:1fr}.qbelow.withfig .qfigbox{border-right:0;border-bottom:1px solid var(--line)}.grid4,.grid2{grid-template-columns:1fr}.span2{grid-column:auto}.runq.split{grid-template-columns:1fr}.runq.split .left{border-right:0;border-bottom:1px solid var(--line)}header{flex-wrap:wrap}}
 </style>
 </head>
 <body>
@@ -162,15 +169,16 @@ const fmtTime=t=>{t=Math.max(0,Math.round(t));const h=Math.floor(t/3600),m=Math.
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),3200)}
 const answered=v=>v!=null&&v!=='';
 /* Pictures: "idb:<key>" values live in browser storage and load on demand; data URLs and paths load directly.
-   Pictures cut from PDFs are rendered at 2x, so they are shown at 1.3x print size to match the app's text. */
+   Pictures cut from PDFs are rendered at 2x, so they are shown at 1.3x print size to match the app's text;
+   the question text is shown at 1.8x so it reads easily (it still shrinks to fit narrow screens). */
 const imgHTML=(v,cls,alt,pdf)=>{if(!v)return '';const c=esc(cls)+(pdf||/(^|\/)qimg\//.test(v)?' pdfimg':'');
  return v.startsWith('idb:')?`<img class="${c}" data-idb="${esc(v.slice(4))}" alt="${esc(alt||'')}">`:`<img class="${c}" src="${esc(v)}" alt="${esc(alt||'')}">`};
 const choiceHTML=(q,L)=>q.choiceImg?.[L]?imgHTML(q.choiceImg[L],'cimg','Choice '+L,true):(fmt(q.choices?.[L])||'&nbsp;');
-document.addEventListener('load',e=>{const t=e.target;if(t.tagName==='IMG'&&t.classList.contains('pdfimg'))t.style.width=t.naturalWidth*0.65+'px'},true);
+document.addEventListener('load',e=>{const t=e.target;if(t.tagName==='IMG'&&t.classList.contains('pdfimg'))t.style.width=t.naturalWidth*(t.classList.contains('qtext')?0.9:0.65)+'px'},true);
 let hydrateQ=false;const hydrate=()=>{hydrateQ=false;document.querySelectorAll('img[data-idb]:not([data-loading])').forEach(img=>{img.dataset.loading='1';
  store.get('img:'+img.dataset.idb).then(u=>{if(u)img.src=u;else img.replaceWith(Object.assign(document.createElement('span'),{className:'mute small',textContent:'(picture missing: re-import this question)'}))})})};
 new MutationObserver(()=>{if(!hydrateQ){hydrateQ=true;requestAnimationFrame(hydrate)}}).observe(document.body,{childList:true,subtree:true});
-const imgKeys=q=>[q.image,q.expImage,...Object.values(q.choiceImg||{})].filter(v=>typeof v==='string'&&v.startsWith('idb:')).map(v=>'img:'+v.slice(4));
+const imgKeys=q=>[q.image,q.figure,q.expImage,...Object.values(q.choiceImg||{})].filter(v=>typeof v==='string'&&v.startsWith('idb:')).map(v=>'img:'+v.slice(4));
 
 /* ---------- storage (IndexedDB, stays on this computer) ---------- */
 const store={db:null,mem:{},
@@ -254,14 +262,15 @@ function drawList(){const st=stats(),qs=filtered();$('#count').textContent=`${qs
  $('#list').innerHTML=qs.slice(0,listLimit).map(q=>{const s=st[q.id];return `<div class="qcard" data-id="${q.id}"><div class="badges">${badges(q)}${s?`<span class="badge ${s.last?'ok':'bad'}">${s.last?'✓ correct':'✗ missed'} last time · ${s.c}/${s.n}</span>`:'<span class="badge mute">not attempted</span>'}</div>
   ${q.image&&!q.stem?`<div class="snip">${q.qid?`<b>${esc(q.qid)}</b>`:''}<div class="thumb">${imgHTML(q.image,'qimg','',q.pdf)}</div></div>`:`<div class="snip">${q.qid?`<b>${esc(q.qid)}</b> · `:''}${esc((q.stem||q.passage||'(question in image)').slice(0,170))}${(q.stem||q.passage||'').length>170?'…':''}</div>`}
   <div class="row"><button data-act="view">Preview</button><button data-act="edit">Edit</button><button data-act="del" class="danger">Delete</button></div><div class="prev"></div></div>`}).join('')+(qs.length>listLimit?`<button data-more style="width:100%">Show 50 more (${qs.length-listLimit} not shown)</button>`:'')||(Q.length?'<p class="mute">No questions match these filters.</p>':'')}
-function reviewHTML(q,your,showYour){const body=`${q.passage?`<div class="passage">${fmt(q.passage)}</div>`:''}${imgHTML(q.image,'qimg','',q.pdf)}${q.stem?`<div class="stem">${fmt(q.stem)}</div>`:''}`;
+function reviewHTML(q,your,showYour){const stack=q.pdf&&!q.passage,body=`${q.passage?`<div class="passage">${fmt(q.passage)}</div>`:''}${imgHTML(q.image,stack?'qimg qtext':'qimg','',q.pdf)}${q.stem?`<div class="stem">${fmt(q.stem)}</div>`:''}`;
  const ans=q.type==='mc'
   ?`<ol class="choices static">${LET.map(L=>`<li class="${L===q.answer?'right':''} ${showYour&&your===L&&L!==q.answer?'wrong':''}"><span class="let">${L}</span><span>${choiceHTML(q,L)}</span></li>`).join('')}</ol>${showYour?`<p class="small">Your answer: <b class="${isCorrect(q,your)?'tok':'tbad'}">${answered(your)?your:'(none)'}</b> · Correct: <b>${q.answer}</b></p>`:''}`
   :`<p>Correct answer: <b>${esc(q.answer)}</b>${showYour?` · Your answer: <b class="${isCorrect(q,your)?'tok':'tbad'}">${answered(your)?esc(your):'(none)'}</b>`:''}</p>`;
  const ex=q.explanation||q.expImage?`<div class="expl"><b>Explanation</b><br>${fmt(q.explanation)}${imgHTML(q.expImage,'qimg mt','',q.pdf)}</div>`:'';
- return body+ans+ex}
+ if(stack)return `<div class="rv">${body}<div class="qbelow ${q.figure?'withfig':''}">${q.figure?`<div class="qfigbox">${imgHTML(q.figure,'qimg qfig','Figure',true)}</div>`:''}<div>${ans}</div></div></div>`+ex;
+ return body+imgHTML(q.figure,'qimg','Figure',q.pdf)+ans+ex}
 async function exportJSON(){toast('Preparing export…');const inl=async v=>typeof v==='string'&&v.startsWith('idb:')?(await store.get('img:'+v.slice(4)))||'':v;
- const out=[];for(const q of Q){const c={...q,choiceImg:{...q.choiceImg}};c.image=await inl(c.image);c.expImage=await inl(c.expImage);for(const L in c.choiceImg)c.choiceImg[L]=await inl(c.choiceImg[L]);out.push(c)}
+ const out=[];for(const q of Q){const c={...q,choiceImg:{...q.choiceImg}};c.image=await inl(c.image);c.figure=await inl(c.figure);c.expImage=await inl(c.expImage);for(const L in c.choiceImg)c.choiceImg[L]=await inl(c.choiceImg[L]);out.push(c)}
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'sat-test-builder',version:2,questions:out})],{type:'application/json'}));a.download=`sat-questions-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 async function importFiles(files){let added=0,updated=0,skipped=0;const bad=[];
  for(const [k,file] of files.entries()){toast(`Importing ${files.length>1?`file ${k+1} of ${files.length}: `:''}${file.name}…`);
@@ -273,7 +282,7 @@ async function importJSON(file){const d=JSON.parse(await file.text()),arr=Array.
   const q=normalize(x),old=Q.find(o=>(x.id&&o.id===x.id)||(q.qid&&o.qid===q.qid));
   if(old){q.id=old.id;q.created=old.created;stale.push(...imgKeys(old))}
   const put=(v,k)=>{if(typeof v==='string'&&v.startsWith('data:')){const key=q.id+':'+k;imgs.push(['img:'+key,v]);return 'idb:'+key}return v};
-  q.image=put(q.image,'q');q.expImage=put(q.expImage,'r');for(const L in q.choiceImg)q.choiceImg[L]=put(q.choiceImg[L],L);
+  q.image=put(q.image,'q');q.figure=put(q.figure,'f');q.expImage=put(q.expImage,'r');for(const L in q.choiceImg)q.choiceImg[L]=put(q.choiceImg[L],L);
   if(old){Q[Q.indexOf(old)]=q;updated++}else{Q.push(q);added++}}
  const keep=new Set(imgs.map(i=>i[0]));await store.delMany(stale.filter(k=>!keep.has(k)));await store.setMany(imgs);await saveQ();return {added,updated,skipped}}
 function normalize(x){const sec=/math/i.test(x.section||'')?'Math':'RW',doms=TAX[sec].domains,lc=v=>String(v||'').trim().toLowerCase();
@@ -284,7 +293,7 @@ function normalize(x){const sec=/math/i.test(x.section||'')?'Math':'RW',doms=TAX
  const type=x.type==='spr'||(x.type!=='mc'&&!x.choices)?'spr':'mc';
  return {id:x.id||uid(),qid:x.qid||'',section:sec,domain,skill,difficulty:DIFFS.find(d=>lc(d)===lc(x.difficulty))||'Medium',type,
   passage:x.passage||'',stem:x.stem||x.question||'',image:x.image||'',choices,answer:type==='mc'?(String(x.answer||'A').trim().toUpperCase()[0]||'A'):String(x.answer??''),
-  explanation:x.explanation||'',expImage:x.expImage||'',choiceImg:x.choiceImg||{},text:x.text||'',pdf:!!x.pdf,tags:Array.isArray(x.tags)?x.tags.join(', '):(x.tags||''),created:x.created||Date.now()}}
+  explanation:x.explanation||'',expImage:x.expImage||'',figure:x.figure||'',choiceImg:x.choiceImg||{},text:x.text||'',pdf:!!x.pdf,tags:Array.isArray(x.tags)?x.tags.join(', '):(x.tags||''),created:x.created||Date.now()}}
 
 /* --- add / edit --- */
 let tmpl={section:'RW',domain:'',skill:'',difficulty:'Medium',type:'mc'},activeZone=null;
@@ -385,7 +394,7 @@ function stopTimer(){clearInterval(timerId);timerId=null}
 function tick(first){if(!run)return;if(!first){run.elapsed++;if(run.elapsed%10===0)saveS()}const el=$('#timer');
  if(run.minutes){const left=run.minutes*60-run.elapsed;if(el){el.textContent=fmtTime(left)+' left';el.classList.toggle('low',left<=60)}if(left<=0){toast('Time is up. Your test has been scored.');finishRun()}}
  else if(el)el.textContent=fmtTime(run.elapsed)}
-function renderRun(){const s=run,q=Q.find(x=>x.id===s.qids[s.idx]),split=!!(q.passage||q.image),lock=!!(s.quiz&&s.checked?.[q.id]),ok=lock&&isCorrect(q,s.answers[q.id]),dis=lock?'disabled':'';
+function renderRun(){const s=run,q=Q.find(x=>x.id===s.qids[s.idx]),stack=!!(q.pdf&&!q.passage),split=!stack&&!!(q.passage||q.image||q.figure),lock=!!(s.quiz&&s.checked?.[q.id]),ok=lock&&isCorrect(q,s.answers[q.id]),dis=lock?'disabled':'';
  const ans=q.type==='mc'
   ?`<div>${LET.map(L=>{const el=(s.elim[q.id]||[]).includes(L),mine=s.answers[q.id]===L;return `<div class="choice ${mine?'sel':''} ${el?'elim':''} ${lock&&L===q.answer?'right':''} ${lock&&mine&&!ok?'wrong':''}"><button class="pick" data-pick="${L}" ${dis}><span class="let">${L}</span><span>${choiceHTML(q,L)}</span></button><button class="elimb" data-elim="${L}" title="Cross out this choice" ${dis}>${el?'Undo':'✕'}</button></div>`}).join('')}</div>`
   :`<label class="spr">Your answer<input id="spr" value="${esc(s.answers[q.id]||'')}" maxlength="6" autocomplete="off" ${dis}></label><p class="mute small">Type a number, decimal, or fraction such as 3/4.</p>`;
@@ -394,8 +403,10 @@ function renderRun(){const s=run,q=Q.find(x=>x.id===s.qids[s.idx]),split=!!(q.pa
   :`<button class="primary" id="check" ${answered(s.answers[q.id])?'':'disabled'}>Check answer</button>`;
  M().innerHTML=`<div class="runbar"><b>${esc(s.name)}</b><div id="timer" class="timer"></div>
   <div class="row"><button id="calcBtn" title="Show or hide the Desmos graphing calculator">${s.desmos?'Hide calculator':'Calculator'}</button><button id="mark" class="${s.marked[q.id]?'on':''}">${s.marked[q.id]?'★ Marked for review':'☆ Mark for review'}</button><button class="primary" id="finish">Finish test</button></div></div>
-  <div class="runq ${split?'split':''}">${split?`<div class="left">${q.passage?`<div class="passage">${fmt(q.passage)}</div>`:''}${imgHTML(q.image,'qimg','',q.pdf)}</div>`:''}
-  <div class="right"><div class="qnum">Question ${s.idx+1} of ${s.qids.length}</div>${q.stem?`<div class="stem">${fmt(q.stem)}</div>`:''}${ans}${quizUI}</div></div>
+  ${stack?`<div class="runq qstack"><div class="qtop"><div class="qnum">Question ${s.idx+1} of ${s.qids.length}</div>${imgHTML(q.image,'qimg qtext','Question',true)}${q.stem?`<div class="stem">${fmt(q.stem)}</div>`:''}</div>
+  <div class="qbelow ${q.figure?'withfig':''}">${q.figure?`<div class="qfigbox">${imgHTML(q.figure,'qimg qfig','Figure',true)}</div>`:''}<div class="qans">${ans}${quizUI}</div></div></div>`
+  :`<div class="runq ${split?'split':''}">${split?`<div class="left">${q.passage?`<div class="passage">${fmt(q.passage)}</div>`:''}${imgHTML(q.image,'qimg','',q.pdf)}${imgHTML(q.figure,'qimg','Figure',q.pdf)}</div>`:''}
+  <div class="right"><div class="qnum">Question ${s.idx+1} of ${s.qids.length}</div>${q.stem?`<div class="stem">${fmt(q.stem)}</div>`:''}${ans}${quizUI}</div></div>`}
   <div class="runnav"><button id="prev" ${s.idx?'':'disabled'}>← Back</button><div class="qgrid" id="qgrid"></div><button class="primary" id="next">${s.idx<s.qids.length-1?'Next →':'Finish'}</button></div>
   <p class="mute small" style="text-align:center">Keyboard: ← → to move between questions, A to D to choose an answer.</p>`;
  if(s.desmos)calcPane();document.body.classList.toggle('calc-on',!!s.desmos);$('#calcBtn').onclick=()=>showCalc(!s.desmos);
@@ -540,7 +551,7 @@ function remapSession(s,f){const mk=o=>o&&Object.fromEntries(Object.entries(o).m
  return {...s,qids:s.qids.map(f).filter(Boolean),answers:mk(s.answers)||{},marked:mk(s.marked)||{},elim:mk(s.elim)||{},checked:mk(s.checked)||{},results:mk(s.results)}}
 async function backupProgress(){const key=new Map(Q.map(q=>[q.id,q.qid||q.id])),own=v=>typeof v==='string'&&v.startsWith('data:')?v:undefined;
  const data={format:'sat-test-builder-backup',version:1,saved:Date.now(),
-  questions:Q.map(q=>{const o={key:q.qid||q.id,storedPictures:imgKeys(q).length>0,image:own(q.image),expImage:own(q.expImage)};QFIELDS.forEach(k=>o[k]=q[k]);return o}),
+  questions:Q.map(q=>{const o={key:q.qid||q.id,storedPictures:imgKeys(q).length>0,image:own(q.image),figure:own(q.figure),expImage:own(q.expImage)};QFIELDS.forEach(k=>o[k]=q[k]);return o}),
   sessions:S.map(s=>remapSession(s,id=>key.get(id))),tests:CT,settings:topt};
  download(`sat-progress-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(data));
  lastBackup=data.saved;await store.set('lastBackup',lastBackup);renderHistory();toast('Backup saved to your Downloads folder')}
@@ -551,8 +562,8 @@ async function restoreProgress(file){let d;try{d=JSON.parse(await file.text())}c
  if(missing&&!confirm(`${missing} questions in this backup aren't in your library yet, so attempts that used them would come back incomplete. It's best to import your question files on the Library tab first. Restore anyway?`))return;
  let upd=0,add=0;
  for(const b of d.questions||[]){const q=local.get(b.key);
-  if(q){QFIELDS.forEach(k=>{if(b[k]!==undefined)q[k]=b[k]});['image','expImage'].forEach(k=>{if(b[k])q[k]=b[k]});upd++}
-  else if(!b.storedPictures){const n={...normalize(b),id:b.key};['image','expImage'].forEach(k=>{if(b[k])n[k]=b[k]});Q.push(n);local.set(n.id,n);add++}}
+  if(q){QFIELDS.forEach(k=>{if(b[k]!==undefined)q[k]=b[k]});['image','figure','expImage'].forEach(k=>{if(b[k])q[k]=b[k]});upd++}
+  else if(!b.storedPictures){const n={...normalize(b),id:b.key};['image','figure','expImage'].forEach(k=>{if(b[k])n[k]=b[k]});Q.push(n);local.set(n.id,n);add++}}
  const have=new Set(S.map(s=>s.id));let sAdd=0;
  for(const s of d.sessions||[]){if(have.has(s.id))continue;const r=remapSession(s,k=>local.get(k)?.id);if(!r.qids.length)continue;S.push(r);sAdd++}
  S.sort((a,b)=>(b.finishedAt||b.startedAt||0)-(a.finishedAt||a.startedAt||0));
